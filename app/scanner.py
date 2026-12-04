@@ -14,7 +14,7 @@ from mutagen.mp4 import MP4
 
 from . import catalog
 from .config import AUDIO_EXTS, COVERS_DIR, MUSIC_DIR
-from .db import get_conn
+from .db import get_conn, next_id
 
 log = logging.getLogger("scanner")
 _lock = threading.Lock()
@@ -127,10 +127,9 @@ def _artist_id(conn, name):
 
 
 def _album_id(conn, title, artist_id, year):
-    conn.execute(
-        "INSERT OR IGNORE INTO albums(title, artist_id, year) VALUES (?,?,?)",
-        (title, artist_id, year),
-    )
+    if not conn.execute("SELECT 1 FROM albums WHERE title=? AND artist_id=?", (title, artist_id)).fetchone():
+        conn.execute("INSERT INTO albums(id, title, artist_id, year) VALUES (?,?,?,?)",
+                     (next_id(conn, "albums"), title, artist_id, year))
     r = conn.execute("SELECT id, year FROM albums WHERE title=? AND artist_id=?", (title, artist_id)).fetchone()
     if year and not r["year"]:
         conn.execute("UPDATE albums SET year=? WHERE id=?", (year, r["id"]))
@@ -145,7 +144,18 @@ def scan(full=False):
         conn = get_conn()
         known = {r["path"]: r["mtime"] for r in conn.execute("SELECT path, mtime FROM tracks")}
         seen = set()
-        for root, _dirs, files in os.walk(MUSIC_DIR):
+        walk_errors = []
+        # o disco pode desaparecer (USB desligado): sem acesso à pasta, NÃO se apaga nada da biblioteca
+        try:
+            readable = MUSIC_DIR.is_dir() and any(MUSIC_DIR.iterdir())
+        except OSError:
+            readable = False
+        if known and not readable:
+            log.error("Pasta de música inacessível (%s): a leitura foi cancelada, a biblioteca fica como está", MUSIC_DIR)
+            state["error"] = "Pasta de música inacessível — o disco está ligado?"
+            return state
+        state.pop("error", None)
+        for root, _dirs, files in os.walk(MUSIC_DIR, onerror=walk_errors.append):
             _dirs[:] = [d for d in _dirs if not d.startswith(".")]   # ignora o lixo (.pobrefy-lixo) e pastas ocultas
             for fn in files:
                 p = Path(root) / fn
@@ -179,10 +189,10 @@ def scan(full=False):
                     )
                 else:
                     conn.execute(
-                        """INSERT INTO tracks(path, title, artist, artist_id, album_id, track_no, disc_no,
+                        """INSERT INTO tracks(id, path, title, artist, artist_id, album_id, track_no, disc_no,
                            duration, size, mtime, genre, genre_group, release_date)
-                           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                        (rel, t["title"], t["artist"], ar_id, al_id, t["track_no"], t["disc_no"],
+                           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (next_id(conn, "tracks"), rel, t["title"], t["artist"], ar_id, al_id, t["track_no"], t["disc_no"],
                          t["duration"], st.st_size, st.st_mtime, t["genre"], catalog.family(t["genre"]),
                          t["release_date"]),
                     )
@@ -195,6 +205,20 @@ def scan(full=False):
                 if state["scanned"] % 200 == 0:
                     conn.commit()
         gone = [p for p in known if p not in seen]
+        if gone and (walk_errors or (len(gone) > 25 and len(gone) > 0.3 * len(known))):
+            # erros de leitura ou desaparecimento em massa: quase sempre é o disco, não ficheiros apagados
+            log.error("Leitura suspeita (%d de %d faixas em falta, %d erros de leitura): nada foi removido",
+                      len(gone), len(known), len(walk_errors))
+            state["error"] = f"{len(gone)} músicas não foram encontradas — verifica o disco; nada foi removido"
+            conn.commit()
+            return state
+        if gone:
+            from .config import DATA_DIR
+            ids = [r[0] for chunk in range(0, len(gone), 500) for r in conn.execute(
+                f"SELECT id FROM tracks WHERE path IN ({','.join('?' * len(gone[chunk:chunk + 500]))})", gone[chunk:chunk + 500])]
+            for tid in ids:                      # o vídeo curto vai com a faixa
+                for ext in (".mp4", ".webm"):
+                    (DATA_DIR / "canvas" / f"{tid}{ext}").unlink(missing_ok=True)
         for chunk in range(0, len(gone), 500):
             part = gone[chunk:chunk + 500]
             conn.execute(f"DELETE FROM tracks WHERE path IN ({','.join('?' * len(part))})", part)

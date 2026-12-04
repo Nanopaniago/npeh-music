@@ -209,8 +209,47 @@ def init_db():
     if "priority" not in cols:
         conn.execute("ALTER TABLE jobs ADD COLUMN priority INTEGER DEFAULT 0")
     conn.execute("DELETE FROM dl_items WHERE status NOT IN ('queued','running') AND created_at < strftime('%s','now') - 2592000")
+    # números de faixa/álbum nunca são reutilizados: os vídeos curtos, capas e caches dos telemóveis usam esse número
+    conn.execute("CREATE TABLE IF NOT EXISTS id_seq (name TEXT PRIMARY KEY, val INTEGER NOT NULL)")
+    if not conn.execute("SELECT 1 FROM id_seq WHERE name='tracks'").fetchone():
+        hw_t = conn.execute("SELECT COALESCE(MAX(id),0) FROM tracks").fetchone()[0]
+        hw_a = conn.execute("SELECT COALESCE(MAX(id),0) FROM albums").fetchone()[0]
+        conn.execute("INSERT INTO id_seq VALUES ('tracks', ?), ('albums', ?)", (hw_t + 5000, hw_a + 5000))
     conn.commit()
     return migrated
+
+
+def next_id(conn, name: str) -> int:
+    conn.execute("UPDATE id_seq SET val = val + 1 WHERE name=?", (name,))
+    return conn.execute("SELECT val FROM id_seq WHERE name=?", (name,)).fetchone()[0]
+
+
+def get_flag(key: str, default=None):
+    r = get_conn().execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return r[0] if r else default
+
+
+def set_flag(key: str, value):
+    c = get_conn()
+    c.execute("INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, str(value)))
+    c.commit()
+
+
+def backup(reason: str = "diaria", keep: int = 7):
+    """Cópia completa da base de dados em /data/backups (gostos, playlists, histórico, contas)."""
+    import time as _t
+    from .config import DATA_DIR
+    d = DATA_DIR / "backups"
+    d.mkdir(exist_ok=True)
+    target = d / f"library-{_t.strftime('%Y%m%d-%H%M%S')}-{reason}.db"
+    dst = sqlite3.connect(target)
+    try:
+        get_conn().backup(dst)
+    finally:
+        dst.close()
+    for old in sorted(d.glob("library-*.db"))[:-keep]:
+        old.unlink(missing_ok=True)
+    return target
 
 
 def rows(sql, params=()):
@@ -223,7 +262,8 @@ def row(sql, params=()):
 
 
 def maintenance():
-    """Limpeza diária: histórico antigo, registos de downloads velhos e compactação da base de dados."""
+    """Limpeza diária: cópia de segurança, histórico antigo, registos de downloads velhos e compactação."""
+    backup()
     conn = get_conn()
     conn.execute("DELETE FROM plays WHERE played_at < strftime('%s','now') - 31536000")
     conn.execute("""DELETE FROM jobs WHERE status NOT IN ('queued','running') AND created_at < strftime('%s','now') - 2592000

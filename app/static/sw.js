@@ -2,10 +2,10 @@
 //  - guarda a "casca" da app para abrir instantaneamente (e offline);
 //  - capas: cache primeiro;
 //  - música: se a faixa foi guardada offline serve-a do cache (com suporte a Range, para avançar/recuar), senão vai à rede.
-const SHELL_CACHE = 'pobrefy-shell-v25';
-const COVERS = 'pobrefy-covers-v1';
-const AUDIO = 'pobrefy-audio-v1';      // o mesmo nome que a app usa em OFF.cache
-const SHELL = ['/', '/static/style.css?v=24', '/static/glass.css?v=24', '/static/app.js?v=24', '/static/icons/mark.png', '/static/icons/logo-l.png', '/static/icons/logo-r.png', '/static/icons/logo-n.png', '/static/icons/icon-192.png', '/manifest.webmanifest'];
+const SHELL_CACHE = 'pobrefy-shell-v26';
+const COVERS = 'pobrefy-covers-v2';
+const AUDIO = 'pobrefy-audio-v2';      // o mesmo nome que a app usa em OFF.cache
+const SHELL = ['/', '/static/style.css?v=25', '/static/glass.css?v=25', '/static/app.js?v=25', '/static/icons/mark.png', '/static/icons/logo-l.png', '/static/icons/logo-r.png', '/static/icons/logo-n.png', '/static/icons/icon-192.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(SHELL_CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

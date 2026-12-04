@@ -18,6 +18,7 @@ from .remote import hub
 from . import settings as app_settings
 from .config import COVERS_DIR, MUSIC_DIR, SCAN_ON_START, SECRET_KEY
 from .db import CURRENT_UID, get_conn, init_db, row, rows
+from .db import get_flag, set_flag
 from .db import maintenance as db_maintenance
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -101,6 +102,12 @@ async def lifespan(app):
     recognize.init()
     artistinfo.init()
     downloader.AFTER_JOB.append(_after_job)
+    if get_flag("repair_ids_v1") is None:
+        # reparação única: a biblioteca foi relida do zero (disco desligado) e os números das músicas mudaram.
+        # vídeos curtos com o número antigo são apagados e os telemóveis esquecem capas/filas guardadas.
+        removed = await asyncio.to_thread(canvasgen.prune)
+        set_flag("lib_epoch", int(time.time()))
+        set_flag("repair_ids_v1", removed)
     canvasgen.start()
     tasks = [asyncio.create_task(downloader.worker()), asyncio.create_task(auto_scan_loop()),
              asyncio.create_task(playlist_sync_loop()), asyncio.create_task(releases_loop()),
@@ -165,7 +172,7 @@ async def auth_mw(request: Request, call_next):
 @app.get("/api/me")
 def me(request: Request):
     u = users.from_token(request.cookies.get(COOKIE))
-    return {"authed": bool(u), "auth_enabled": users.auth_enabled(), "user": u}
+    return {"authed": bool(u), "auth_enabled": users.auth_enabled(), "user": u, "lib_epoch": get_flag("lib_epoch")}
 
 
 @app.post("/api/login")
@@ -743,7 +750,7 @@ def cover(album_id: int):
     p = COVERS_DIR / f"album_{album_id}.jpg"
     if not p.exists():
         raise HTTPException(404)
-    return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=604800"})
+    return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
 
 
 CHUNK = 256 * 1024

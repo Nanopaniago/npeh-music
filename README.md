@@ -172,3 +172,9 @@ Se o spotDL ficar 10 minutos sem dar sinal, é terminado e a música passa à fo
 - Manutenção diária automática (com a fila vazia): histórico com mais de 1 ano, registos de downloads antigos, vídeos curtos de faixas apagadas, `PRAGMA optimize` e compactação do WAL.
 - O container usa DNS 1.1.1.1/8.8.8.8 (o do router falhava e deixava capas e prévias por carregar). A pasta de música vem de `MUSIC_HOST` no `.env`.
 - As prévias do Deezer passam por `/api/preview/{id}`, que pede sempre um link novo (os do Deezer expiram em 15 min). Quando o Deezer não tem a faixa, a capa e a prévia vêm do iTunes.
+
+## Proteção contra o disco desligado (dez/2026)
+
+- Se a pasta de música estiver inacessível, ou se de repente faltar mais de 30% das músicas, a leitura é cancelada e **nada é removido** da biblioteca (antes, um disco USB desligado fazia a app apagar todas as músicas e, com elas, gostos, letras e vídeos curtos).
+- Os números das músicas e dos álbuns nunca são reutilizados, por isso uma capa ou vídeo curto nunca aparece noutra música.
+- Cópia de segurança diária da base de dados em `data/backups/` (as últimas 7).

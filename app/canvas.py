@@ -190,12 +190,19 @@ def stats():
 
 
 def prune():
-    """Apaga vídeos curtos de faixas que já não existem na biblioteca."""
-    ids = {r[0] for r in get_conn().execute("SELECT id FROM tracks")}
+    """Apaga vídeos curtos órfãos: de faixas que já não existem ou mais antigos do que a própria faixa
+    (número reaproveitado por uma música diferente)."""
+    added = {r[0]: r[1] for r in get_conn().execute("SELECT id, added_at FROM tracks")}
+    ok = {r[0] for r in get_conn().execute("SELECT track_id FROM canvas WHERE status='ok'")}
     n = 0
-    for p in CANVAS_DIR.glob("*.mp4"):
-        if p.stem.isdigit() and int(p.stem) not in ids:
+    for p in list(CANVAS_DIR.glob("*.mp4")) + list(CANVAS_DIR.glob("*.webm")):
+        if not p.stem.isdigit():
+            continue
+        tid = int(p.stem)
+        stale = tid not in added or (tid not in ok and p.stat().st_mtime < (added[tid] or 0) - 60)
+        if stale:
             p.unlink(missing_ok=True)
             n += 1
     if n:
         log.info("vídeos curtos órfãos apagados: %d", n)
+    return n

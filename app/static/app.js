@@ -2436,7 +2436,7 @@ document.addEventListener('drop', async (e) => {
 });
 
 // ------------------------------------------------------------------ Modo offline (Cache API + service worker)
-const OFF = { cache: 'pobrefy-audio-v1', meta: store.get('offline', {}), busy: false };
+const OFF = { cache: 'pobrefy-audio-v2', meta: store.get('offline', {}), busy: false };
 const isOff = (id) => !!OFF.meta[id];
 const fmtBytes = (n) => (n >= 1024 ** 3 ? (n / 1024 ** 3).toFixed(1) + ' GB' : n >= 1024 ** 2 ? Math.round(n / 1024 ** 2) + ' MB' : Math.round(n / 1024) + ' KB');
 const offSize = () => Object.values(OFF.meta).reduce((n, t) => n + (t.size || 0), 0);
@@ -2808,6 +2808,13 @@ async function boot() {
     document.body.classList.toggle('is-admin', !!ME.is_admin);
     // outra conta neste browser: não mostra a fila de quem estava antes
     if (store.get('uid', ME.id) !== ME.id) { store.set('player', null); }
+    // a biblioteca foi refeita no servidor (números das músicas mudaram): esquece a fila, letras e capas guardadas
+    if (me.lib_epoch && store.get('lib_epoch') !== me.lib_epoch) {
+      store.set('player', null); store.set('offline', {}); OFF.meta = {};
+      Object.keys(localStorage).filter((k) => k.startsWith('npeh.ly.')).forEach((k) => localStorage.removeItem(k));
+      try { for (const k of await caches.keys()) if (/covers|audio/.test(k)) await caches.delete(k); } catch { /* */ }
+      store.set('lib_epoch', me.lib_epoch);
+    }
     store.set('uid', ME.id);
     renderUserChip();
   }
