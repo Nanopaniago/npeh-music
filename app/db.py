@@ -164,6 +164,9 @@ def init_db():
     # migração: coluna "label" nos downloads (bases de dados criadas antes desta versão)
     migrated = set()
     tcols = {r[1] for r in conn.execute("PRAGMA table_info(tracks)")}
+    for col, typ in (("lead", "REAL"), ("tail", "REAL"), ("edges_at", "INTEGER")):   # silêncio no início/fim
+        if col not in tcols:
+            conn.execute(f"ALTER TABLE tracks ADD COLUMN {col} {typ}")
     if "genre" not in tcols:   # versões anteriores não guardavam o género: obriga a reler as etiquetas uma vez
         conn.execute("ALTER TABLE tracks ADD COLUMN genre TEXT")
         migrated.add("genre")

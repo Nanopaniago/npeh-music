@@ -178,3 +178,9 @@ Se o spotDL ficar 10 minutos sem dar sinal, é terminado e a música passa à fo
 - Se a pasta de música estiver inacessível, ou se de repente faltar mais de 30% das músicas, a leitura é cancelada e **nada é removido** da biblioteca (antes, um disco USB desligado fazia a app apagar todas as músicas e, com elas, gostos, letras e vídeos curtos).
 - Os números das músicas e dos álbuns nunca são reutilizados, por isso uma capa ou vídeo curto nunca aparece noutra música.
 - Cópia de segurança diária da base de dados em `data/backups/` (as últimas 7).
+
+## Zonas com pouca rede e transições (dez/2026)
+
+- A app guarda no telemóvel a música atual e as 2 seguintes, descarregadas inteiras enquanto há rede (Cache Storage, servidas pelo service worker). Num túnel ou zona sem sinal a música continua e a seguinte entra na mesma. As já tocadas são apagadas para não ocupar espaço.
+- O servidor mede, em segundo plano e com o servidor livre, o silêncio no início e no fim de cada música (`tracks.lead` / `tracks.tail`): cada faixa começa logo no som e a seguinte entra quando o som acaba.
+- Crossfade (computador/Android): a faixa seguinte é preparada uns segundos antes e a mistura usa uma curva suave de potência constante, em passos de 20 ms. No iPhone o browser não deixa controlar o volume; aí a transição é sem pausas (sem silêncio e com a seguinte já carregada).

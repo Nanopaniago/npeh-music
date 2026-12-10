@@ -102,6 +102,8 @@ async def lifespan(app):
     recognize.init()
     artistinfo.init()
     downloader.AFTER_JOB.append(_after_job)
+    from . import edges
+    edges.start_background()
     if get_flag("repair_ids_v1") is None:
         # reparação única: a biblioteca foi relida do zero (disco desligado) e os números das músicas mudaram.
         # vídeos curtos com o número antigo são apagados e os telemóveis esquecem capas/filas guardadas.
@@ -242,7 +244,7 @@ def logout(response: Response):
 # ---------------------------------------------------------------- helpers
 TRACK_SELECT = """
 SELECT t.id, t.title, t.artist, t.artist_id, t.album_id, t.track_no, t.disc_no, t.duration, t.added_at,
-       t.release_date, t.genre_group,
+       t.release_date, t.genre_group, t.lead, t.tail,
        al.title AS album, al.cover IS NOT NULL AS has_cover, ar.name AS album_artist,
        (SELECT 1 FROM likes l WHERE l.track_id=t.id AND l.user_id=uid()) IS NOT NULL AS liked
 FROM tracks t

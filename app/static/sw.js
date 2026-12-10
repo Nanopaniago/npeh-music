@@ -2,22 +2,23 @@
 //  - guarda a "casca" da app para abrir instantaneamente (e offline);
 //  - capas: cache primeiro;
 //  - música: se a faixa foi guardada offline serve-a do cache (com suporte a Range, para avançar/recuar), senão vai à rede.
-const SHELL_CACHE = 'pobrefy-shell-v26';
+const SHELL_CACHE = 'pobrefy-shell-v27';
 const COVERS = 'pobrefy-covers-v2';
-const AUDIO = 'pobrefy-audio-v2';      // o mesmo nome que a app usa em OFF.cache
-const SHELL = ['/', '/static/style.css?v=25', '/static/glass.css?v=25', '/static/app.js?v=25', '/static/icons/mark.png', '/static/icons/logo-l.png', '/static/icons/logo-r.png', '/static/icons/logo-n.png', '/static/icons/icon-192.png', '/manifest.webmanifest'];
+const AUDIO = 'pobrefy-audio-v2';
+const BUF = 'pobrefy-buf-v1';       // músicas pré-carregadas pela app (atual + 2 seguintes)      // o mesmo nome que a app usa em OFF.cache
+const SHELL = ['/', '/static/style.css?v=26', '/static/glass.css?v=26', '/static/app.js?v=26', '/static/icons/mark.png', '/static/icons/logo-l.png', '/static/icons/logo-r.png', '/static/icons/logo-n.png', '/static/icons/icon-192.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(SHELL_CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
-  const keep = [SHELL_CACHE, COVERS, AUDIO];
+  const keep = [SHELL_CACHE, COVERS, AUDIO, BUF];
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => !keep.includes(k)).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 async function serveStream(req) {
   const path = new URL(req.url).pathname;
-  const hit = await (await caches.open(AUDIO)).match(path);
+  const hit = (await (await caches.open(AUDIO)).match(path)) || (await (await caches.open(BUF)).match(path));
   if (!hit) {
     try { return await fetch(req); } catch { return Response.error(); }
   }

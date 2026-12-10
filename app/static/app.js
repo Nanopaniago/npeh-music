@@ -126,6 +126,9 @@ const volumeSupported = (() => { try { const t = new Audio(); t.volume = 0.5; re
 const xf = { timer: null, el: null }; // el = elemento que está a desvanecer
 const cfSeconds = () => (volumeSupported ? Math.min(12, Math.max(0, +S.crossfade || 0)) : 0);
 function applyVolume() { els.forEach((e) => { e.muted = muted; }); if (!xf.el) audio.volume = master; }
+// início e fim reais do som (o servidor mede o silêncio de cada faixa): sem pausas mortas entre músicas
+const leadOf = (t) => (t && t.lead > 0.3 ? t.lead : 0);
+function endOf(t, d) { return t && t.tail > 5 && t.tail < d - 0.3 ? t.tail : d; }
 function killFade() {
   if (xf.timer) { clearInterval(xf.timer); xf.timer = null; }
   if (xf.el) { try { xf.el.pause(); xf.el.removeAttribute('src'); xf.el.load(); } catch { /* */ } xf.el = null; }
@@ -182,11 +185,14 @@ function load(autoplay = true, at = 0) {
   P.counted = false;
   killFade();
   clearTimeout(REC.timer); REC.timer = 0; REC.tries = 0; REC.lastT = at || 0; REC.lastMove = Date.now(); REC.resumeAt = null;
+  const from = at || leadOf(t);
+  unprep();
   audio.src = `/api/stream/${t.id}`;
-  if (at) audio.addEventListener('loadedmetadata', () => { audio.currentTime = at; }, { once: true });
+  if (from) audio.addEventListener('loadedmetadata', () => { try { audio.currentTime = from; } catch { /* */ } }, { once: true });
   if (autoplay) audio.play().catch(playBlocked);
   updateNow();
   saveState();
+  bufSoon();
 }
 
 function togglePlay() {
@@ -211,7 +217,7 @@ function resumePlayback() {
 }
 
 function peekNext() {
-  const ok = (i) => navigator.onLine || isOff(P.queue[i]?.id);   // sem ligação, só avança para músicas offline
+  const ok = (i) => navigator.onLine || isOff(P.queue[i]?.id) || BUF.have.has(P.queue[i]?.id);   // sem ligação: só offline/pré-carregadas
   for (let i = P.idx + 1; i < P.queue.length; i++) if (ok(i)) return i;
   if (P.repeat === 'all') for (let i = 0; i <= P.idx; i++) if (ok(i)) return i;
   return -1;
@@ -219,7 +225,7 @@ function peekNext() {
 function next(auto = false) {
   if (R.target) return rc('next');
   if (!P.queue.length) return;
-  if (auto && P.repeat === 'one') { audio.currentTime = 0; audio.play(); return; }
+  if (auto && P.repeat === 'one') { audio.currentTime = leadOf(current()); audio.play(); return; }
   const n = peekNext();
   if (n < 0) {
     if (canRadio()) {   // a fila acabou: a rádio automática acrescenta músicas parecidas e continua
@@ -234,24 +240,44 @@ function next(auto = false) {
 }
 
 // crossfade: a nova faixa passa a ser a ativa de imediato e a anterior desvanece até ao silêncio
+// a faixa seguinte é preparada uns segundos antes (já carregada e no ponto certo) para entrar sem atraso
+function unprep() { if (xf.prep) { const e = xf.prep.el; if (e !== audio) { try { e.removeAttribute('src'); e.load(); } catch { /* */ } } xf.prep = null; } }
+function prepNext(t) {
+  if (xf.prep?.id === t.id || xf.el) return;
+  const inn = els.find((e) => e !== audio);
+  xf.prep = { id: t.id, el: inn };
+  inn.muted = muted; inn.volume = 0; inn.preload = 'auto';
+  inn.src = `/api/stream/${t.id}`;
+  const lead = leadOf(t);
+  if (lead) inn.addEventListener('loadedmetadata', () => { try { inn.currentTime = lead; } catch { /* */ } }, { once: true });
+  inn.load();
+}
+// curva da mistura: começa e acaba devagar (sem degraus) e mantém o volume total constante a meio
+const ease = (f) => f * f * (3 - 2 * f);
 function startCrossfade(nextIdx, secs) {
   killFade();
   const out = audio, inn = els.find((e) => e !== out);
   if (P.manual > 0) P.manual--;
   P.idx = nextIdx; P.counted = false;
-  inn.src = `/api/stream/${current().id}`;
+  const t = current();
+  if (xf.prep?.id !== t.id) {                       // não estava preparada: carrega agora
+    inn.src = `/api/stream/${t.id}`;
+    const lead = leadOf(t);
+    if (lead) inn.addEventListener('loadedmetadata', () => { try { inn.currentTime = lead; } catch { /* */ } }, { once: true });
+  }
+  xf.prep = null;
   inn.muted = muted; inn.volume = 0;
   audio = inn; REC.lastT = 0; REC.tries = 0; REC.lastMove = Date.now();
   inn.play().catch(() => {});
   xf.el = out;
-  const t0 = performance.now(), dur = Math.max(600, secs * 1000);
+  const t0 = performance.now(), dur = Math.max(800, secs * 1000);
   xf.timer = setInterval(() => {
-    const f = Math.min(1, (performance.now() - t0) / dur);
-    out.volume = master * Math.cos((f * Math.PI) / 2);   // potência constante: sem "buraco" a meio
-    inn.volume = master * Math.sin((f * Math.PI) / 2);
+    const f = Math.min(1, (performance.now() - t0) / dur), g = ease(f);
+    out.volume = master * Math.cos((g * Math.PI) / 2);   // potência constante: sem "buraco" nem "pico" a meio
+    inn.volume = master * Math.sin((g * Math.PI) / 2);
     if (f >= 1) killFade();
-  }, 50);
-  updateNow(); saveState();
+  }, 20);
+  updateNow(); saveState(); bufSoon();
 }
 function prev() {
   if (R.target) return rc('prev');
@@ -380,13 +406,16 @@ function onTime() {
     try { navigator.mediaSession.setPositionState({ duration: d, position: Math.min(c, d), playbackRate: 1 }); } catch { /* */ }
   }
   if (nowOpen()) syncLyrics(c);
-  // início do crossfade quando faltam X segundos
-  const cf = cfSeconds();
-  if (cf > 0 && !xf.el && !audio.paused && d > 2 && P.repeat !== 'one') {
-    const remaining = d - c;
-    if (remaining <= Math.min(cf, d / 2) && remaining > 0.4) {
-      const n = peekNext();
-      if (n >= 0) startCrossfade(n, remaining);
+  // fim real do som (sem o silêncio final) e mistura com a seguinte
+  const cf = cfSeconds(), end = endOf(current(), d);
+  if (!xf.el && !audio.paused && d > 2) {
+    const remaining = end - c;
+    if (cf > 0 && P.repeat !== 'one') {
+      const n = remaining < cf + 12 ? peekNext() : -1;
+      if (n >= 0 && remaining > cf) prepNext(P.queue[n]);
+      if (n >= 0 && remaining <= Math.min(cf, end / 2) && remaining > 0.4) startCrossfade(n, remaining);
+    } else if (end < d - 0.3 && remaining <= 0.05) {
+      next(true);                                      // salta o silêncio final: a seguinte entra logo
     }
   }
 }
@@ -542,6 +571,51 @@ navigator.mediaDevices?.addEventListener?.('devicechange', () => {
 });
 
 // ------------------------------------------------------------------ a música nunca para por conta própria
+// ------------------------------------------------------------------ pré-carregamento (zonas com pouca rede)
+// A música atual e as 2 seguintes são descarregadas inteiras para o telemóvel enquanto há rede; o service worker
+// serve-as daí. Num túnel ou zona sem sinal a música continua e a seguinte entra na mesma.
+const BUF = { name: 'pobrefy-buf-v1', have: new Set(), busy: false, timer: 0, ready: false };
+(async () => {
+  try {
+    const c = await caches.open(BUF.name);
+    for (const r of await c.keys()) BUF.have.add(+new URL(r.url).pathname.split('/').pop());
+  } catch { /* sem Cache Storage */ }
+  BUF.ready = true; bufSoon();
+})();
+function bufWindow() {
+  const ids = [], cur = current();
+  if (cur) ids.push(cur.id);
+  for (let i = P.idx + 1; i < P.queue.length && ids.length < 3; i++) ids.push(P.queue[i].id);
+  if (P.repeat === 'all') for (let i = 0; i < P.idx && ids.length < 3; i++) ids.push(P.queue[i].id);
+  return ids.filter((id) => id && !isOff(id));
+}
+function bufSoon(now = false) { clearTimeout(BUF.timer); BUF.timer = setTimeout(bufPump, now ? 0 : 1500); }
+async function bufPump() {
+  if (BUF.busy || !BUF.ready || !('caches' in window) || R.target) return;
+  BUF.busy = true;
+  try {
+    const want = bufWindow(), c = await caches.open(BUF.name);
+    for (const id of [...BUF.have]) {
+      if (!want.includes(id)) { await c.delete(`/api/stream/${id}`); BUF.have.delete(id); }
+    }
+    for (const id of want) {
+      if (BUF.have.has(id) || !navigator.onLine) continue;
+      const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 180000);
+      try {
+        const r = await fetch(`/api/stream/${id}`, { signal: ctl.signal, cache: 'no-store' });
+        if (!r.ok) continue;
+        const blob = await r.blob();
+        const len = +r.headers.get('Content-Length') || 0;
+        if (blob.size < 20000 || (len && blob.size < len)) continue;          // download cortado: tenta depois
+        await c.put(`/api/stream/${id}`, new Response(blob, { headers: { 'Content-Type': r.headers.get('Content-Type') || 'audio/mpeg', 'Content-Length': String(blob.size) } }));
+        BUF.have.add(id);
+      } catch { break; } finally { clearTimeout(to); }                          // sem rede: volta a tentar mais tarde
+    }
+  } catch { /* */ } finally { BUF.busy = false; }
+}
+setInterval(() => { if (navigator.onLine && current()) bufPump(); }, 30000);
+window.addEventListener('online', () => bufSoon(true));
+
 // Falhas de rede (Cloudflare, Wi-Fi ↔ dados), ficheiros a ser lidos pelo servidor, buffers que encravam:
 // em vez de saltar ou parar, volta a pedir o áudio e continua no mesmo segundo.
 const REC = { tries: 0, timer: 0, lastT: 0, lastMove: Date.now(), resumeAt: null };
@@ -556,6 +630,7 @@ function recover(reason) {
     return;
   }
   REC.tries++;
+  bufSoon(true);                                       // guarda a música inteira assim que houver rede
   const wait = Math.min(10000, 500 * 2 ** Math.min(REC.tries - 1, 5));
   console.info('[nPlay] a retomar', reason, 'em', pos.toFixed(1), 's (tentativa', REC.tries + ')');
   REC.timer = setTimeout(async () => {
@@ -658,6 +733,7 @@ function updateVolume() {
 
 // fila
 function renderQueue() {
+  bufSoon();
   const panel = $('#queue-panel');
   if (panel.hidden && !$('#modal .queue-sheet')) return;
   const t = current();
@@ -1429,7 +1505,7 @@ const VIEWS = {
       <section class="set-card"><h2>Reprodução</h2>
         ${row('Crossfade', volumeSupported
           ? 'Mistura o fim de uma música com o início da seguinte. Com 0 fica desligado.'
-          : 'Este dispositivo (iPhone/iPad) não deixa o browser controlar o volume, por isso o crossfade não está disponível aqui.',
+          : 'O iPhone/iPad não deixa o browser controlar o volume, por isso aqui não há mistura. Mas a música seguinte já está carregada e o silêncio no fim e no início é saltado: passa de uma para a outra sem pausas.',
           `<input type="range" class="rng" min="0" max="12" step="1" value="${v.crossfade}" data-set="crossfade" ${volumeSupported ? '' : 'disabled'}><span class="rng-val" id="cf-val">${v.crossfade ? v.crossfade + ' s' : 'Desligado'}</span>`)}
         ${row('Retomar no carro', 'Quando ligas o telemóvel ao CarPlay ou a um Bluetooth e a música tinha parado sozinha (por teres desligado), volta a tocar exatamente onde estava. O botão play do carro também continua a mesma música no mesmo segundo.',
           `<input type="checkbox" class="chk" data-set="car_resume" ${v.car_resume ? 'checked' : ''}>`)}

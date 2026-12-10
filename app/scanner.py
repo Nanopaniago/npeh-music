@@ -182,7 +182,7 @@ def scan(full=False):
                 if rel in known:
                     conn.execute(
                         """UPDATE tracks SET title=?, artist=?, artist_id=?, album_id=?, track_no=?, disc_no=?,
-                           duration=?, size=?, mtime=?, genre=?, genre_group=?, release_date=?, enriched=0 WHERE path=?""",
+                           duration=?, size=?, mtime=?, genre=?, genre_group=?, release_date=?, enriched=0, edges_at=NULL WHERE path=?""",
                         (t["title"], t["artist"], ar_id, al_id, t["track_no"], t["disc_no"],
                          t["duration"], st.st_size, st.st_mtime, t["genre"], catalog.family(t["genre"]),
                          t["release_date"], rel),
@@ -236,6 +236,8 @@ def scan(full=False):
         state["last_run"] = int(time.time())
         log.info("Scan concluído: %s", state)
         catalog.start_background()      # género e data de lançamento das faixas novas (Deezer), em segundo plano
+        from . import edges
+        edges.start_background()        # silêncio no início/fim das faixas novas (transições sem pausas)
     finally:
         state["running"] = False
         _lock.release()
