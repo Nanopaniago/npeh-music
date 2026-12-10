@@ -2,11 +2,11 @@
 //  - guarda a "casca" da app para abrir instantaneamente (e offline);
 //  - capas: cache primeiro;
 //  - música: se a faixa foi guardada offline serve-a do cache (com suporte a Range, para avançar/recuar), senão vai à rede.
-const SHELL_CACHE = 'pobrefy-shell-v27';
+const SHELL_CACHE = 'pobrefy-shell-v28';
 const COVERS = 'pobrefy-covers-v2';
 const AUDIO = 'pobrefy-audio-v2';
 const BUF = 'pobrefy-buf-v1';       // músicas pré-carregadas pela app (atual + 2 seguintes)      // o mesmo nome que a app usa em OFF.cache
-const SHELL = ['/', '/static/style.css?v=26', '/static/glass.css?v=26', '/static/app.js?v=26', '/static/icons/mark.png', '/static/icons/logo-l.png', '/static/icons/logo-r.png', '/static/icons/logo-n.png', '/static/icons/icon-192.png', '/manifest.webmanifest'];
+const SHELL = ['/', '/static/style.css?v=27', '/static/glass.css?v=27', '/static/app.js?v=27', '/static/icons/mark.png', '/static/icons/logo-l.png', '/static/icons/logo-r.png', '/static/icons/logo-n.png', '/static/icons/icon-192.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(SHELL_CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -23,7 +23,10 @@ async function serveStream(req) {
     try { return await fetch(req); } catch { return Response.error(); }
   }
   const range = req.headers.get('range');
-  if (!range) return hit;
+  if (!range) {
+    const h = new Headers(hit.headers); h.set('Accept-Ranges', 'bytes');
+    return new Response(hit.body, { status: 200, headers: h });
+  }
   const buf = await hit.arrayBuffer();
   const size = buf.byteLength;
   const m = /bytes=(\d*)-(\d*)/.exec(range);

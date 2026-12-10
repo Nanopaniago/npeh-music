@@ -187,7 +187,7 @@ function load(autoplay = true, at = 0) {
   clearTimeout(REC.timer); REC.timer = 0; REC.tries = 0; REC.lastT = at || 0; REC.lastMove = Date.now(); REC.resumeAt = null;
   const from = at || leadOf(t);
   unprep();
-  audio.src = `/api/stream/${t.id}`;
+  audio.src = srcFor(t.id);
   if (from) audio.addEventListener('loadedmetadata', () => { try { audio.currentTime = from; } catch { /* */ } }, { once: true });
   if (autoplay) audio.play().catch(playBlocked);
   updateNow();
@@ -247,7 +247,7 @@ function prepNext(t) {
   const inn = els.find((e) => e !== audio);
   xf.prep = { id: t.id, el: inn };
   inn.muted = muted; inn.volume = 0; inn.preload = 'auto';
-  inn.src = `/api/stream/${t.id}`;
+  inn.src = srcFor(t.id);
   const lead = leadOf(t);
   if (lead) inn.addEventListener('loadedmetadata', () => { try { inn.currentTime = lead; } catch { /* */ } }, { once: true });
   inn.load();
@@ -261,7 +261,7 @@ function startCrossfade(nextIdx, secs) {
   P.idx = nextIdx; P.counted = false;
   const t = current();
   if (xf.prep?.id !== t.id) {                       // não estava preparada: carrega agora
-    inn.src = `/api/stream/${t.id}`;
+    inn.src = srcFor(t.id);
     const lead = leadOf(t);
     if (lead) inn.addEventListener('loadedmetadata', () => { try { inn.currentTime = lead; } catch { /* */ } }, { once: true });
   }
@@ -574,7 +574,13 @@ navigator.mediaDevices?.addEventListener?.('devicechange', () => {
 // ------------------------------------------------------------------ pré-carregamento (zonas com pouca rede)
 // A música atual e as 2 seguintes são descarregadas inteiras para o telemóvel enquanto há rede; o service worker
 // serve-as daí. Num túnel ou zona sem sinal a música continua e a seguinte entra na mesma.
-const BUF = { name: 'pobrefy-buf-v1', have: new Set(), busy: false, timer: 0, ready: false };
+const BUF = { name: 'pobrefy-buf-v1', have: new Set(), busy: false, timer: 0, ready: false, urls: new Map() };
+// as músicas já guardadas tocam a partir de um endereço local (blob:): o iPhone avança/recua nelas sem pedir nada à rede
+const srcFor = (id) => BUF.urls.get(id) || `/api/stream/${id}`;
+function bufDrop(id) {
+  const u = BUF.urls.get(id);
+  if (u) { BUF.urls.delete(id); setTimeout(() => { if (!els.some((e) => e.src === u)) URL.revokeObjectURL(u); }, 20000); }
+}
 (async () => {
   try {
     const c = await caches.open(BUF.name);
@@ -587,7 +593,7 @@ function bufWindow() {
   if (cur) ids.push(cur.id);
   for (let i = P.idx + 1; i < P.queue.length && ids.length < 3; i++) ids.push(P.queue[i].id);
   if (P.repeat === 'all') for (let i = 0; i < P.idx && ids.length < 3; i++) ids.push(P.queue[i].id);
-  return ids.filter((id) => id && !isOff(id));
+  return ids.filter(Boolean);
 }
 function bufSoon(now = false) { clearTimeout(BUF.timer); BUF.timer = setTimeout(bufPump, now ? 0 : 1500); }
 async function bufPump() {
@@ -598,8 +604,14 @@ async function bufPump() {
     for (const id of [...BUF.have]) {
       if (!want.includes(id)) { await c.delete(`/api/stream/${id}`); BUF.have.delete(id); }
     }
+    for (const id of [...BUF.urls.keys()]) if (!want.includes(id)) bufDrop(id);
+    for (const id of want) {                           // endereços locais para o que já está no telemóvel
+      if (BUF.urls.has(id) || !(BUF.have.has(id) || isOff(id))) continue;
+      const hit = (await c.match(`/api/stream/${id}`)) || (await (await caches.open(OFF.cache)).match(`/api/stream/${id}`));
+      if (hit) BUF.urls.set(id, URL.createObjectURL(await hit.blob()));
+    }
     for (const id of want) {
-      if (BUF.have.has(id) || !navigator.onLine) continue;
+      if (isOff(id) || BUF.have.has(id) || !navigator.onLine) continue;
       const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 180000);
       try {
         const r = await fetch(`/api/stream/${id}`, { signal: ctl.signal, cache: 'no-store' });
@@ -607,8 +619,9 @@ async function bufPump() {
         const blob = await r.blob();
         const len = +r.headers.get('Content-Length') || 0;
         if (blob.size < 20000 || (len && blob.size < len)) continue;          // download cortado: tenta depois
-        await c.put(`/api/stream/${id}`, new Response(blob, { headers: { 'Content-Type': r.headers.get('Content-Type') || 'audio/mpeg', 'Content-Length': String(blob.size) } }));
+        await c.put(`/api/stream/${id}`, new Response(blob, { headers: { 'Content-Type': r.headers.get('Content-Type') || 'audio/mpeg', 'Content-Length': String(blob.size), 'Accept-Ranges': 'bytes' } }));
         BUF.have.add(id);
+        if (!BUF.urls.has(id)) BUF.urls.set(id, URL.createObjectURL(blob));
       } catch { break; } finally { clearTimeout(to); }                          // sem rede: volta a tentar mais tarde
     }
   } catch { /* */ } finally { BUF.busy = false; }
@@ -642,7 +655,7 @@ function recover(reason) {
         if (r.status === 404) { REC.tries = 0; toast('Esta música já não existe no servidor — a passar à seguinte'); next(true); return; }
       } catch { /* sem rede: tenta outra vez */ }
     }
-    audio.src = `/api/stream/${t.id}`;
+    audio.src = REC.tries > 2 ? `/api/stream/${t.id}` : srcFor(t.id);   // se a cópia local falhar, vai à rede
     audio.addEventListener('loadedmetadata', () => { try { if (pos > 0.5) audio.currentTime = pos; } catch { /* */ } }, { once: true });
     if (pos <= 0.5) REC.resumeAt = null;
     audio.play().catch(playBlocked);
