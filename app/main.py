@@ -4,6 +4,8 @@ import hmac
 import logging
 import mimetypes
 import os
+import subprocess
+import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -16,7 +18,7 @@ from . import canvas as canvasgen
 from . import artistinfo, load, users, catalog, charts, discover, recognize, releases, downloader, duplicates, lyrics, radio, scanner, sources, system
 from .remote import hub
 from . import settings as app_settings
-from .config import COVERS_DIR, MUSIC_DIR, SCAN_ON_START, SECRET_KEY
+from .config import COVERS_DIR, DATA_DIR, MUSIC_DIR, SCAN_ON_START, SECRET_KEY
 from .db import CURRENT_UID, get_conn, init_db, row, rows
 from .db import get_flag, set_flag
 from .db import maintenance as db_maintenance
@@ -806,12 +808,50 @@ def _track_path(track_id: int):
     return path
 
 
+CAF_DIR = DATA_DIR / "caf"
+CAF_MAX = 2 * 1024 ** 3                  # espaço máximo da cache para iPhone (as mais antigas saem primeiro)
+_caf_locks: dict[int, threading.Lock] = {}
+
+
+def _caf(track_id: int, path: Path) -> Path | None:
+    """Opus em Ogg → o mesmo áudio dentro de CAF (formato da Apple), sem reconverter.
+    O Safari toca Ogg mas não consegue avançar/recuar nele; em CAF consegue. Leva menos de 1 s."""
+    CAF_DIR.mkdir(exist_ok=True)
+    out = CAF_DIR / f"{track_id}-{int(path.stat().st_mtime)}.caf"
+    if out.exists():
+        os.utime(out)
+        return out
+    with _caf_locks.setdefault(track_id, threading.Lock()):
+        if out.exists():
+            return out
+        for old in CAF_DIR.glob(f"{track_id}-*.caf"):
+            old.unlink(missing_ok=True)
+        tmp = out.with_suffix(".tmp")
+        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(path), "-map", "0:a:0", "-c:a", "copy", "-f", "caf", str(tmp)],
+                           capture_output=True, timeout=60)
+        if r.returncode != 0 or not tmp.exists():
+            tmp.unlink(missing_ok=True)
+            return None
+        tmp.rename(out)
+    files = sorted(CAF_DIR.glob("*.caf"), key=lambda p: p.stat().st_mtime)
+    total = sum(p.stat().st_size for p in files)
+    while files and total > CAF_MAX:
+        p = files.pop(0)
+        total -= p.stat().st_size
+        p.unlink(missing_ok=True)
+    return out
+
+
 @app.get("/api/stream/{track_id}")
-def stream(track_id: int, request: Request):
+def stream(track_id: int, request: Request, caf: int = 0):
     path = _track_path(track_id)
     ctype = mimetypes.guess_type(path.name)[0] or "audio/mpeg"
-    if path.suffix.lower() == ".opus":
+    if path.suffix.lower() in (".opus", ".ogg", ".oga"):
         ctype = "audio/ogg"
+        if caf:                                   # iPhone/Safari
+            c = _caf(track_id, path)
+            if c:
+                return _serve_file(c, request, "audio/x-caf")
     return _serve_file(path, request, ctype)
 
 

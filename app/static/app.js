@@ -119,6 +119,9 @@ function registerList(tracks, ctx) { const k = 'l' + ++listSeq; lists[k] = { tra
 // ------------------------------------------------------------------ player
 let S = { crossfade: 0 };            // definições (vêm do servidor)
 const els = [$('#audio'), new Audio()]; // dois elementos: permitem o crossfade
+// Safari (iPhone/iPad/Mac) toca Opus em Ogg mas não consegue avançar/recuar nele: pede o mesmo áudio em CAF
+const SAFARI = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Safari/.test(navigator.userAgent) && !/Chrome|Chromium|Android|Edg/.test(navigator.userAgent));
+const streamUrl = (id) => `/api/stream/${id}${SAFARI ? '?caf=1' : ''}`;
 els.forEach((e) => { e.preload = 'auto'; });
 let audio = els[0];                   // o elemento "ativo" (faixa atual)
 let master = 0.8, muted = false;      // volume geral
@@ -574,9 +577,9 @@ navigator.mediaDevices?.addEventListener?.('devicechange', () => {
 // ------------------------------------------------------------------ pré-carregamento (zonas com pouca rede)
 // A música atual e as 2 seguintes são descarregadas inteiras para o telemóvel enquanto há rede; o service worker
 // serve-as daí. Num túnel ou zona sem sinal a música continua e a seguinte entra na mesma.
-const BUF = { name: 'pobrefy-buf-v1', have: new Set(), busy: false, timer: 0, ready: false, urls: new Map() };
+const BUF = { name: 'pobrefy-buf-v2', have: new Set(), busy: false, timer: 0, ready: false, urls: new Map() };
 // as músicas já guardadas tocam a partir de um endereço local (blob:): o iPhone avança/recua nelas sem pedir nada à rede
-const srcFor = (id) => BUF.urls.get(id) || `/api/stream/${id}`;
+const srcFor = (id) => BUF.urls.get(id) || streamUrl(id);
 function bufDrop(id) {
   const u = BUF.urls.get(id);
   if (u) { BUF.urls.delete(id); setTimeout(() => { if (!els.some((e) => e.src === u)) URL.revokeObjectURL(u); }, 20000); }
@@ -614,7 +617,7 @@ async function bufPump() {
       if (isOff(id) || BUF.have.has(id) || !navigator.onLine) continue;
       const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 180000);
       try {
-        const r = await fetch(`/api/stream/${id}`, { signal: ctl.signal, cache: 'no-store' });
+        const r = await fetch(streamUrl(id), { signal: ctl.signal, cache: 'no-store' });
         if (!r.ok) continue;
         const blob = await r.blob();
         const len = +r.headers.get('Content-Length') || 0;
@@ -655,7 +658,7 @@ function recover(reason) {
         if (r.status === 404) { REC.tries = 0; toast('Esta música já não existe no servidor — a passar à seguinte'); next(true); return; }
       } catch { /* sem rede: tenta outra vez */ }
     }
-    audio.src = REC.tries > 2 ? `/api/stream/${t.id}` : srcFor(t.id);   // se a cópia local falhar, vai à rede
+    audio.src = REC.tries > 2 ? streamUrl(t.id) : srcFor(t.id);   // se a cópia local falhar, vai à rede
     audio.addEventListener('loadedmetadata', () => { try { if (pos > 0.5) audio.currentTime = pos; } catch { /* */ } }, { once: true });
     if (pos <= 0.5) REC.resumeAt = null;
     audio.play().catch(playBlocked);
@@ -2544,7 +2547,7 @@ async function saveOffline(tracks) {
   for (const t of todo) {
     toast(`A guardar offline… ${n}/${todo.length}`);
     try {
-      const r = await fetch(`/api/stream/${t.id}`, { cache: 'no-store' });
+      const r = await fetch(streamUrl(t.id), { cache: 'no-store' });
       if (!r.ok) throw new Error('http ' + r.status);
       const size = +r.headers.get('content-length') || 0;
       await c.put(`/api/stream/${t.id}`, r);
