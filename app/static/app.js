@@ -848,8 +848,12 @@ const menu = $('#menu');
 function openMenu(x, y, html) {
   menu.innerHTML = html; menu.hidden = false;
   const r = menu.getBoundingClientRect();
-  menu.style.left = Math.min(x, innerWidth - r.width - 8) + 'px';
-  menu.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
+  // nunca debaixo da barra de estado/Dynamic Island nem da barra inferior do iPhone
+  const css = getComputedStyle(document.documentElement), sat = parseFloat(css.getPropertyValue('--sat')) || 0, sab = parseFloat(css.getPropertyValue('--sab')) || 0;
+  menu.style.maxHeight = `${innerHeight - sat - sab - 24}px`;
+  const h = Math.min(r.height, innerHeight - sat - sab - 24);
+  menu.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
+  menu.style.top = Math.max(sat + 12, Math.min(y, innerHeight - h - sab - 12)) + 'px';
 }
 const closeMenu = () => { menu.hidden = true; menuCtx = null; };
 let menuCtx = null;
@@ -2295,7 +2299,7 @@ view.addEventListener('scroll', () => $('#topbar').classList.toggle('solid', vie
 
 function openQueueSheet() {
   const m = $('#modal');
-  m.innerHTML = `<div class="modal-card queue-sheet" style="max-height:80vh;overflow:auto;align-self:end"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0;flex:1">Fila</h3>
+  m.innerHTML = `<div class="modal-card queue-sheet" style="max-height:calc(100dvh - var(--sat) - 40px);overflow:auto;align-self:end;padding-bottom:calc(16px + var(--sab))"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0;flex:1">Fila</h3>
     <button class="ghost-btn" data-action="save-queue">Guardar como playlist</button><button class="icon-btn" onclick="document.getElementById('modal').hidden=true">${icon('close')}</button></div><div class="q-body"></div></div>`;
   m.hidden = false; renderQueue();
 }
@@ -2863,6 +2867,11 @@ function userForm({ user = null, self = false }) {
     } catch (err) { $('#uform-err').textContent = err.message; }
   };
 }
+
+// sem zoom: o iOS ignora "user-scalable=no", por isso o gesto de pinça é bloqueado aqui
+// (o duplo toque já não faz zoom graças a "touch-action: manipulation" no CSS)
+for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+document.addEventListener('touchmove', (e) => { if (e.touches.length > 1 || (e.scale && e.scale !== 1)) e.preventDefault(); }, { passive: false });
 
 // animação de arranque: fica pelo menos 1,7 s (para se ver a animação) e sai quando a app está pronta
 const SPLASH_T0 = performance.now();
